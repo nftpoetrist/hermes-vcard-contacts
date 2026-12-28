@@ -15,6 +15,7 @@ MAX_VALUE_CHARS = 100_000  # of one property value
 WITHHELD = {"PHOTO", "LOGO", "SOUND", "KEY"}
 _MEDIA = re.compile(r"\s*data\\?:(?:image|audio|video|application|font)/", re.IGNORECASE)
 _CARD = re.compile(r"BEGIN\\?:VCARD", re.IGNORECASE)
+_CHARSET = re.compile(r"ascii|utf-(?:8|16|32)(?:-[bl]e)?|(?:iso|cp|koi8|mac|big5|gb|euc|shift|johab|hp|hz|kz|ptcp|tis)[a-z0-9_-]*")
 _LINE = re.compile(r"\r\n|\n|\r")
 _HEX = re.compile(r"=([0-9A-Fa-f]{2})")
 
@@ -130,10 +131,13 @@ def logical_lines(text: str) -> list[tuple[int, str]]:
 
 
 def _charset(name: str) -> str:
+    """The character set a property names, or UTF-8 when Python has none of that name. Python's other codecs,
+    such as zlib and punycode, are not character sets."""
     try:
-        return codecs.lookup(name).name
-    except LookupError:
+        found = codecs.lookup(name).name
+    except (LookupError, ValueError):
         return "utf-8"
+    return found if _CHARSET.fullmatch(found) else "utf-8"
 
 
 def quoted_printable(value: str, charset: str) -> str:
@@ -228,6 +232,8 @@ def parse(text: str) -> tuple[list[Card], list[Problem]]:
         if prop.name == "VERSION":
             card.version = prop.value.strip()
             continue
+        if prop.name == "AGENT" and upper.endswith(":BEGIN:VCARD"):  # the nested card starts on this line
+            depth += 1
         if len(card.properties) >= MAX_PROPERTIES:
             if len(card.properties) == MAX_PROPERTIES:
                 problems.append(Problem(number, f"a card with more than {MAX_PROPERTIES} properties; the rest are "

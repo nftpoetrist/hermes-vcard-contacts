@@ -157,11 +157,24 @@ def test_vcard_21_quoted_printable_charset_and_bare_types(vcard):
     assert [p.value for p in card.all("TEL")] == ["020 7946 0018"] and card.first("AGENT").value == ""
 
 
+def test_a_nested_card_may_start_on_the_line_of_agent(vcard):
+    text = OUTLOOK.replace("AGENT:\r\nBEGIN:VCARD", "AGENT:BEGIN:VCARD").replace("END:VCARD\r\nEND", "END:VCARD\r\nROLE:Boss\r\nEND")
+    cards, problems = vcard.parse(text)
+    assert len(cards) == 1 and problems == [] and cards[0].first("ROLE").value == "Boss"
+    assert [p.value for p in cards[0].all("TEL")] == ["020 7946 0018"] and len(cards[0].all("FN")) == 1
+
+
 def test_quoted_printable_without_charset_and_with_a_broken_byte(vcard):
     assert vcard.quoted_printable("=C3=91=20x", "") == "\u00d1 x"
     assert vcard.quoted_printable("=E9t=E9", "") == "\u00e9t\u00e9"  # not UTF-8: Windows-1252
     assert vcard.quoted_printable("=C3=91=80", "UTF-8") == "\u00d1\ufffd"
     assert vcard.quoted_printable("=E9", "no-such-charset") == "\ufffd"
+    for codec in ("zlib", "hex", "rot13", "idna", "punycode", "undefined", "unicode_escape", "utf-7", "x\0y"):
+        assert vcard.quoted_printable("=C3=91", codec) == "\u00d1", codec  # not character sets: read as UTF-8
+    for charset, raw in (("ISO-8859-9", "=FD"), ("windows-1254", "=FD"), ("ascii", "i"), ("SHIFT_JIS", "=82=A0"),
+                         ("GB2312", "=B0=A1"), ("Big5", "=A4=40"), ("KOI8-R", "=C1"), ("EUC-KR", "=B0=A1")):
+        assert vcard.quoted_printable(raw, charset) == vcard._HEX.sub(
+            lambda m: chr(int(m[1], 16)), raw).encode("latin-1").decode(charset)
     assert vcard.quoted_printable("=C3=91 \u4e2d=3D", "") == "\u00d1 \u4e2d="  # raw text kept as it is
     assert vcard.quoted_printable("=E9 \u00e9", "ISO-8859-1") == "\u00e9 \u00e9"
 
