@@ -29,7 +29,8 @@ CONTACT_SEARCH = {
             "category": {"type": "string", "description": "A group or category the contact is in."},
             "text": {"type": "string", "description": "Words that must all appear somewhere in the contact."},
             "details": {"type": "boolean",
-                        "description": "Every property of the contact, instead of the usual ones and a short note."},
+                        "description": "Every property of the contact, instead of the usual ones and a short note. "
+                                       "The contents of photos, logos, sounds and keys are never shown."},
             **_FILE,
             **_PAGE,
         },

@@ -143,7 +143,7 @@ def test_parses_cards_of_each_version(vcard):
     email = apple.first("EMAIL")
     assert (email.group, email.params["TYPE"], apple.label(email)) == ("ITEM1", ["INTERNET", "PREF"], "Other")
     photo = apple.first("PHOTO")
-    assert photo.value == "" and photo.binary == len("/9j/4AAQSkZJRgABAQAAAQABAADMORE+BASE64+DATA")
+    assert photo.value == "" and photo.withheld == len("/9j/4AAQSkZJRgABAQAAAQABAADMORE+BASE64+DATA")
     assert vcard.unescape(apple.first("URL").value) == "https://anna.example"
 
 
@@ -172,7 +172,7 @@ def test_vcard_4_quoted_type_list(vcard):
     quoted = vcard.parse('BEGIN:VCARD\nX-A;X-B="a:b;c":value:with colon\nNOTE;QUOTED-PRINTABLE:a=3Db\n'
                          "PHOTO;BASE64:QUJD\nEND:VCARD")[0][0]
     assert quoted.first("X-A").params == {"X-B": ["a:b;c"]} and quoted.first("X-A").value == "value:with colon"
-    assert quoted.first("NOTE").value == "a=b" and quoted.first("PHOTO").binary == 4
+    assert quoted.first("NOTE").value == "a=b" and quoted.first("PHOTO").withheld == 4
 
 
 def test_folding_and_line_ends(vcard):
@@ -249,11 +249,52 @@ def test_contacts_by_name_with_their_details(tools):
 
 def test_details_show_every_property_but_not_photos(tools):
     props = tools["contact_search"](name="muller", details=True)["contacts"][0]["properties"]
-    assert {"name": "PHOTO", "value": "[JPEG photo, 43 characters of base64, not shown]", "type": ["jpeg"]} in props
+    assert {"name": "PHOTO", "value": "[JPEG photo, 43 characters, not shown]", "type": ["jpeg"]} in props
     assert {"name": "NOTE", "value": "Allergic to nuts\nPrefers Signal"} in props
     assert "/9j/" not in json.dumps(props) and "X-ABLABEL" not in [p["name"] for p in props]
     chen = tools["contact_search"](name="chen")["contacts"][0]
     assert chen["email"] == [{"value": "wei@example.cn", "type": ["pref"]}]
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("PHOTO;VALUE=uri:https://x.example/SECRET.jpg", "[photo, 28 characters, not shown]"),
+    ("PHOTO;VALUE=URL;TYPE=GIF:file:///home/me/SECRET.gif", "[GIF photo, 26 characters, not shown]"),
+    ("PHOTO:data:image/png;base64,SECRETAA", "[photo, 30 characters, not shown]"),
+    ("photo;encoding=B;type=jpeg:SECRETAA", "[JPEG photo, 8 characters, not shown]"),
+    ("PHOTO:\r\n SECRET\r\n  text", "[photo, 11 characters, not shown]"),
+    ("item1.LOGO;VALUE=uri:http://x.example/SECRET\r\nitem1.X-ABLabel:Work", "[logo, 23 characters, not shown]"),
+    ("SOUND;X-IRMC-N:SECRET;Reading", "[X-IRMC-N sound, 14 characters, not shown]"),
+    ("SOUND: SECRET ", "[sound, 6 characters, not shown]"),
+    ("KEY;TYPE=PGP:SECRET key", "[PGP key, 10 characters, not shown]"),
+    ("KEY;X509;ENCODING=BASE64:\r\n SECRETAA==", "[X509 key, 10 characters, not shown]"),
+    ("KEY;ENCODING=QUOTED-PRINTABLE:=53ECRET=0D=0A=\r\nmore", "[key, 18 characters, not shown]"),
+    ("KEY:OPENPGP4FPR:" + "SECRET" * 100, "[key, 612 characters, not shown]"),
+    # The same content under other names: Outlook's business card picture, a data: URI, a card inside AGENT.
+    ("X-MS-CARDPICTURE;TYPE=JPEG;ENCODING=BASE64:\r\n SECRETAA", "[JPEG x-ms-cardpicture, 8 characters, not shown]"),
+    ("X-AVATAR;ENCODING=8BIT;ENCODING=b:SECRETAA", "[x-avatar, 8 characters, not shown]"),
+    ("X-AVATAR:Data\\:image/png\\;base64\\,SECRETAA", "[x-avatar, 33 characters, not shown]"),
+    ("X-AVATAR;ENCODING=QUOTED-PRINTABLE:data=3Aimage/png,SECRET", "[x-avatar, 23 characters, not shown]"),
+    ("AGENT:BEGIN:VCARD\\nFN:Sue\\nKEY:SECRET\\nEND:VCARD\\n", "[agent, 44 characters, not shown]"),
+    ("AGENT:\\nbegin\\:vcard\\nPHOTO\\:SECRET\\nend\\:vcard", "[agent, 41 characters, not shown]"),
+])
+def test_photos_logos_sounds_and_keys_never_reach_the_model(plugin, tmp_path, line, shown):
+    tools = _tools(plugin, _write(tmp_path / "a.vcf", f"BEGIN:VCARD\r\nFN:Ann\r\n{line}\r\nEND:VCARD\r\n"))
+    for details in (False, True):
+        out = tools["contact_search"](name="ann", details=details)
+        assert out["total"] == 1 and "secret" not in json.dumps(out).lower()
+    assert [p["value"] for p in out["contacts"][0]["properties"] if p["name"] != "FN"] == [shown]
+    assert tools["contact_search"](text="ann")["total"] == 1 and tools["contact_search"](text="secret")["total"] == 0
+    assert "secret" not in json.dumps(tools["contact_birthdays"](days=366)).lower()
+
+
+@pytest.mark.parametrize("line", [
+    "URL:https://x.example/open.jpg", "X-SOCIALPROFILE:https://x.example/open", "NOTE:data: open questions",
+    "NOTE:open data:image/png", "AGENT;VALUE=uri:CID:open@host.example", "X-PHOTO-DISPLAY:open",
+])
+def test_other_values_are_still_found_and_shown(plugin, tmp_path, line):
+    tools = _tools(plugin, _write(tmp_path / "a.vcf", f"BEGIN:VCARD\nFN:Ann\n{line}\nEND:VCARD\n"))
+    found = tools["contact_search"](text="open", details=True)
+    assert found["contacts"][0]["properties"][1]["value"] == line.partition(":")[2]
 
 
 @pytest.mark.parametrize("filters, names", [
@@ -409,6 +450,8 @@ def test_hostile_files_stay_fast(plugin, tmp_path):
         "quotes.vcf": 'BEGIN:VCARD\nTEL;X="' + "a" * 1_000_000 + ":1\nEND:VCARD\n",
         "escapes.vcf": "BEGIN:VCARD\nN:" + "\\;" * 500_000 + "\nADR:" + ";" * 500_000 + "\nEND:VCARD\n",
         "photo.vcf": "BEGIN:VCARD\nFN:P\nPHOTO;ENCODING=b:" + "A" * 2_000_000 + "\nEND:VCARD\n",
+        "media.vcf": "BEGIN:VCARD\nX-A:" + " " * 1_000_000 + "\nX-B:data:" + "image" * 200_000 + "\nEND:VCARD\n",
+        "agent.vcf": "BEGIN:VCARD\n" + ("AGENT:" + "BEGIN\\" * 15_000 + "\n") * 20 + "END:VCARD\n",
         "nul.vcf": "\x00" * 1_000_000,
         "props.vcf": "BEGIN:VCARD\n" + "EMAIL:a@b\n" * 200_000 + "END:VCARD\n",
     }

@@ -1,7 +1,7 @@
 """Reading vCard files (2.1, 3.0 and 4.0): cards, properties, and what the address books write differently.
 
 Lines are unfolded, quoted-printable values (vCard 2.1) are decoded in their own character set, and escapes are
-undone. Photos, logos, sounds and keys are never decoded: only their type and size are kept.
+undone. The values of photos, logos, sounds and keys are never kept, in any form: only their type and length are.
 """
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 MAX_PROPERTIES = 5_000  # of one card
 MAX_VALUE_CHARS = 100_000  # of one property value
 
-BINARY = {"PHOTO", "LOGO", "SOUND", "KEY"}
+WITHHELD = {"PHOTO", "LOGO", "SOUND", "KEY"}
+_MEDIA = re.compile(r"\s*data\\?:(?:image|audio|video|application|font)/", re.IGNORECASE)
+_CARD = re.compile(r"BEGIN\\?:VCARD", re.IGNORECASE)
 _LINE = re.compile(r"\r\n|\n|\r")
 _HEX = re.compile(r"=([0-9A-Fa-f]{2})")
 
@@ -23,7 +25,7 @@ class Property:
     params: dict[str, list[str]]  # upper-case name -> values; TYPE values upper case
     value: str  # decoded, escapes still in place
     group: str = ""  # upper case, as in Apple's item1.EMAIL
-    binary: int = 0  # for photos and the like: the length of the encoded data, which is not kept
+    withheld: int = 0  # for photos and the like: the length of the value, which is not kept
 
 
 @dataclass
@@ -158,15 +160,24 @@ def parse_line(line: str) -> Property | None:
     name, group, params = _header(line[:end])
     value = line[end + 1:]
     prop = Property(name.upper(), params, "", group.upper())
-    encoding = params.get("ENCODING", [""])[0]
-    if prop.name in BINARY and (encoding in ("B", "BASE64") or (not value.startswith(("http:", "https:"))
-                                                                  and len(value) > 256)):
-        prop.binary = len(value.strip())
+    encodings, length = params.get("ENCODING", [""]), len(value.strip())
+    if prop.name in WITHHELD or "B" in encodings or "BASE64" in encodings:
+        prop.withheld = length
         return prop
-    if encoding == "QUOTED-PRINTABLE":
+    if encodings[0] == "QUOTED-PRINTABLE":
         value = quoted_printable(value, params.get("CHARSET", [""])[0])
-    prop.value = value[:MAX_VALUE_CHARS]
+    value = value[:MAX_VALUE_CHARS]
+    if _is_media_or_card(prop.name, value):
+        prop.withheld = length
+    else:
+        prop.value = value
     return prop
+
+
+def _is_media_or_card(name: str, value: str) -> bool:
+    """A data: URI of a picture or the like under any name, or a whole card written inside AGENT (vCard 3.0),
+    which can hold a photo or key of its own."""
+    return bool(_MEDIA.match(value) or (name == "AGENT" and _CARD.search(value)))
 
 
 def _header(head: str) -> tuple[str, str, dict[str, list[str]]]:

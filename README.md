@@ -12,7 +12,7 @@ no account is needed. This plugin is not affiliated with any of the programs or 
 
 | Tool | What it does |
 |---|---|
-| `contact_search` | Contacts by name or nickname, part of an e-mail address, a phone number in any format, organization or job title, place, category, or words anywhere. Results show the e-mail addresses, numbers and postal addresses with their types (home, work, cell...), organization, birthday, anniversary, nickname, categories, web addresses and a short note. `details` shows every property. |
+| `contact_search` | Contacts by name or nickname, part of an e-mail address, a phone number in any format, organization or job title, place, category, or words anywhere. Results show the e-mail addresses, numbers and postal addresses with their types (home, work, cell...), organization, birthday, anniversary, nickname, categories, web addresses and a short note. `details` shows every property, but never the contents of photos, logos, sounds and keys. |
 | `contact_birthdays` | Birthdays, anniversaries and other labelled dates in a period (default: the next 30 days), in date order, with the weekday and the age someone turns or the number of years, when the year is known. |
 
 Questions they answer: "What is Anna's work e-mail?", "Whose number is +44 20 7946 0018?", "Who do I know in
@@ -57,7 +57,12 @@ file per contact, as CardDAV sync tools keep it, works too; the result then sums
   (`X-APPLE-OMIT-YEAR`). Anniversaries from `ANNIVERSARY` and the `X-ANNIVERSARY`, `X-MS-ANNIVERSARY` and
   `X-EVOLUTION-ANNIVERSARY` that Outlook, Evolution and others write. 29 February falls on 28 February in
   other years.
-- Photos, logos, sounds and keys are never decoded or returned: `details` shows only their type and size.
+- The values of `PHOTO`, `LOGO`, `SOUND` and `KEY` are never kept, so no search matches them and no result shows
+  them, whatever their form: base64, a `data:` URI, a web link, a file path or plain text. `details` shows only
+  that the property is there, with its type and length.
+- The same holds for base64 and for `data:` media under any other name (Outlook's `X-MS-CARDPICTURE`), and for a
+  whole card written inside `AGENT`. Other values, such as a web link in `URL` or in a program's own `X-`
+  property, are ordinary text: searches match them and `details` shows them.
 - A card inside another (vCard 2.1's `AGENT`) belongs to that property, not to the address book.
 - Files are read as UTF-8, or as Windows-1252 when they are not valid UTF-8 (the result says so). UTF-16
   with a byte-order mark works too. Damaged lines and cards without `END:VCARD` are reported with their line.

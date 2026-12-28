@@ -189,7 +189,7 @@ def _date_text(when: tuple[int | None, int, int]) -> str:
 def _searchable(card: Card) -> str:
     parts = [name(card)]
     for prop in card.properties:
-        # A photo's value is empty: its data is never kept.
+        # The value of a photo, logo, sound or key is empty: it is never kept.
         if not prop.name.startswith("X-AB") and prop.name not in ("UID", "REV", "PRODID"):
             parts.append(vcard.unescape(prop.value))
     return fold(" ".join(parts))
@@ -343,9 +343,9 @@ def _row(file: str, card: Card, details: bool) -> dict[str, Any]:
 
 def _property(card: Card, prop: Property) -> dict[str, Any]:
     out: dict[str, Any] = {"name": prop.name[:100]}
-    if prop.binary:
-        kind = ",".join(prop.params.get("TYPE", [])) or "data"
-        out["value"] = f"[{kind} {prop.name.lower()}, {prop.binary} characters of base64, not shown]"
+    if prop.withheld:
+        kind = " ".join([*prop.params.get("TYPE", []), prop.name.lower()])
+        out["value"] = f"[{kind[:100]}, {prop.withheld} characters, not shown]"
     else:
         out["value"] = vcard.unescape(prop.value)
     if t := types(card, prop):
