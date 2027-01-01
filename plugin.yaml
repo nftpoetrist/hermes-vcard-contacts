@@ -16,5 +16,6 @@ config_schema:
     type: list
     default: []
     description: >-
-      .vcf files, or folders to look for them in (subfolders included; hidden folders and symbolic links
-      are skipped).
+      .vcf files, or folders to look for .vcf and .vcard files in (subfolders included). Hidden files and folders
+      and symbolic links inside a folder are skipped; a file or folder named here is read whatever its name, also
+      through a symbolic link.

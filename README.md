@@ -38,10 +38,15 @@ plugins:
           - ~/.local/share/contacts   # for example a folder that vdirsyncer keeps in sync
 ```
 
-Subfolders are searched. Hidden folders, hidden files and symbolic links are skipped, and a file reached by
-two paths is read once. To export: Apple Contacts, select all and File > Export > Export vCard; Google
-Contacts, Export > vCard; Outlook, save contacts as vCard files; Android, Contacts > Export. A folder with one
-file per contact, as CardDAV sync tools keep it, works too; the result then sums the files up in one line.
+A file named in `paths` is read whatever its name, and a folder named there is looked through whatever its name,
+also when they are hidden or symbolic links. In these folders and their subfolders, the files read are those
+ending in `.vcf` and `.vcard`; the hidden folders, hidden files and symbolic links in them are skipped. A file
+reached by two paths is read once. Anything that is not a regular file, such as a named pipe, is reported and not
+read.
+
+To export: Apple Contacts, select all and File > Export > Export vCard; Google Contacts, Export > vCard; Outlook,
+save contacts as vCard files; Android, Contacts > Export. A folder with one file per contact, as CardDAV sync
+tools keep it, works too; the result then sums the files up in one line.
 
 ## How it reads a .vcf file
 

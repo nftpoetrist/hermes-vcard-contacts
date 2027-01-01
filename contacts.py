@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import stat
 import time as clock
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -258,7 +259,11 @@ class AddressBook:
                 self.problems.append(f"{file} and the files after it were not read: more than {MAX_SECONDS} s")
                 break
             try:
-                size = path.stat().st_size
+                info = path.stat()
+                if not stat.S_ISREG(info.st_mode):  # opening a named pipe would wait for a writer, maybe for ever
+                    self.problems.append(f"{file}: not a regular file, not read")
+                    continue
+                size = info.st_size
                 if size > MAX_FILE_BYTES:
                     self.problems.append(f"{file}: larger than {MAX_FILE_BYTES // 2**20} MB, not read")
                     continue

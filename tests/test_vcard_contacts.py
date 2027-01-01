@@ -9,6 +9,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -407,6 +408,40 @@ def test_files_hidden_folders_and_links(plugin, tmp_path):
     assert "no configured file" in tools["contact_search"](file="nope.vcf")["error"]
     twice = _tools(plugin, tmp_path / "a/all.vcf", tmp_path / "a")["contact_search"]()
     assert twice["files"] == [{"file": "all.vcf", "contacts": 1}]
+
+
+def test_what_the_settings_name_is_read_whatever_its_name(plugin, tmp_path):
+    """Folders are filtered inside; a file or folder the user names is not, also when it is hidden or a link."""
+    any_name, hidden = _write(tmp_path / "1/any.data", GOOGLE), _write(tmp_path / "2/.s.vcf", GOOGLE)
+    link, linked, dotted = tmp_path / "l.data", tmp_path / "linked", tmp_path / ".dotted"
+    link.symlink_to(_write(tmp_path / "3/s.vcf", GOOGLE))
+    linked.symlink_to(_write(tmp_path / "4/s.vcf", GOOGLE).parent, target_is_directory=True)
+    for name in ("s.vcf", ".s.vcf", "s.data", ".in/s.vcf"):
+        _write(dotted / name, GOOGLE)
+        _write(tmp_path / "4" / name, GOOGLE)
+    (dotted / "link.vcf").symlink_to(tmp_path / "3/s.vcf")
+    out = _tools(plugin, any_name, hidden, link, dotted, linked)["contact_search"]()
+    assert [f["file"] for f in out["files"]] == ["any.data", ".s.vcf", "l.data", "s.vcf", "s (2).vcf"]
+    assert "problems" not in out
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes on this system")
+def test_a_named_pipe_is_reported_and_never_waited_for(plugin, tmp_path):
+    _write(tmp_path / "a/x.vcf", GOOGLE)
+    os.mkfifo(tmp_path / "a/pipe.vcf")
+    tools, done = _tools(plugin, tmp_path / "a"), {}
+    calls = {"contact_search": {}, "contact_birthdays": {}}
+
+    def call():
+        done.update({name: tools[name](**args) for name, args in calls.items()})
+
+    thread = threading.Thread(target=call, daemon=True)  # opening the pipe would wait for a writer
+    thread.start()
+    thread.join(10)
+    assert done, "a tool waits for the pipe"
+    for out in done.values():
+        assert out["files"] == [{"file": "x.vcf", "contacts": 1}]
+        assert out["problems"] == ["pipe.vcf: not a regular file, not read"]
 
 
 def test_a_carddav_folder_is_summed_up(plugin, tmp_path):
