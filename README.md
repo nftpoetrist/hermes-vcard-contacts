@@ -26,6 +26,8 @@ They are offered to the model only while at least one path is configured.
 hermes plugins install vcard-contacts --enable
 ```
 
+Hermes Agent 1.1.0 or later is needed.
+
 ## Configure
 
 ```yaml
@@ -84,8 +86,11 @@ and a value at most 100,000 characters. Nothing is kept between calls.
 
 ## Tests
 
+The plugin is written with Hermes's plugin SDK, `hermes_sdk`, which comes with Hermes Agent 1.1.0 and later and is not on
+PyPI. Point `PYTHONPATH` at a Hermes Agent checkout, in a Python that has `pytest` and `pydantic`:
+
 ```bash
-python -m pytest -c tests/pytest.ini tests
+PYTHONPATH=/path/to/hermes-agent python -m pytest -c tests/pytest.ini tests
 ```
 
 Set `VCARD_CONTACTS_REAL` to `.vcf` files or folders to also read real files and compare the names, e-mail

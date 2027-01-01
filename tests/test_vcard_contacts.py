@@ -14,6 +14,9 @@ import time
 from pathlib import Path
 
 import pytest
+from hermes_sdk import ToolError
+from hermes_sdk.testing import FakeServices, TestHost
+from hermes_sdk.tools import ArgumentError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -74,24 +77,26 @@ def contacts(plugin):
     return sys.modules[f"{ROOT.name}.contacts"]
 
 
-class _Ctx:
-    """The slice of Hermes's PluginContext this plugin uses."""
+def _host(plugin, **settings):
+    return TestHost(plugin.plugin, services=FakeServices(settings=settings))
 
-    def __init__(self, settings):
-        self.settings, self.tools = settings, {}
 
-    def get_config(self, key, default=None):
-        return self.settings.get(key, default)
-
-    def register_tool(self, **kw):
-        self.tools[kw["name"]] = kw
+def _call(host, name, args):
+    """A tool's answer as the model gets it: an error, or a result that survives JSON."""
+    try:
+        out = host.call_tool(name, args)
+    except ArgumentError as refused:
+        return {"error": str(refused)}
+    return {"error": out.message} if isinstance(out, ToolError) else json.loads(json.dumps(out, allow_nan=False))
 
 
 def _tools(plugin, *paths):
-    ctx = _Ctx({"paths": [str(p) for p in paths]})
-    plugin.register(ctx)
-    return {name: (lambda handler: lambda **args: json.loads(handler(args)))(kw["handler"])
-            for name, kw in ctx.tools.items()}
+    def caller(name):
+        def call(**args):
+            with _host(plugin, paths=[str(p) for p in paths]) as host:
+                return _call(host, name, args)
+        return call
+    return {tool.name: caller(tool.name) for tool in plugin.plugin.tools}
 
 
 def _write(path: Path, text):
@@ -115,18 +120,21 @@ def tools(plugin, folder):
     return _tools(plugin, folder)
 
 
-def test_registers_the_declared_tools_only_while_configured(plugin):
-    ctx = _Ctx({})
-    plugin.register(ctx)
-    declared = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
-    assert list(ctx.tools) == ["contact_search", "contact_birthdays"]
-    assert all(f"  - {name}\n" in declared for name in ctx.tools)
-    assert not any(kw["check_fn"]() for kw in ctx.tools.values())
-    ctx.settings["paths"] = "/somewhere"
-    assert all(kw["check_fn"]() for kw in ctx.tools.values())
-    ctx.settings["paths"] = [""]
-    assert not any(kw["check_fn"]() for kw in ctx.tools.values())
-    assert "error" in json.loads(ctx.tools["contact_search"]["handler"]({}))
+def test_declares_its_tools_and_offers_them_only_while_configured(plugin):
+    names, declared = [tool.name for tool in plugin.plugin.tools], (ROOT / "plugin.yaml").read_text(encoding="utf-8")
+    assert names == ["contact_search", "contact_birthdays"]
+    assert all(f"  - {name}\n" in declared for name in names)
+    assert {tool.toolset for tool in plugin.plugin.tools} == {"vcard_contacts"}
+    with _host(plugin) as host:
+        settings = host.services.settings
+        assert not any(map(host.is_tool_available, names))
+        settings.set("paths", "/somewhere")
+        assert all(map(host.is_tool_available, names))
+        settings.set("paths", [""])
+        assert not any(map(host.is_tool_available, names))
+        assert "settings.paths" in _call(host, "contact_search", {})["error"]
+        settings.set("paths", [])
+        assert "no paths" in _call(host, "contact_search", {})["error"]
 
 
 # --- Reading ---------------------------------------------------------------------------------------------
@@ -383,11 +391,23 @@ def test_birthdays_default_to_the_next_30_days(tools):
 
 
 @pytest.mark.parametrize("args, message", [
-    ({"from": "23.12.2026"}, "from"), ({"from": "2026-02-30"}, "from"), ({"from": 20261223}, "from"),
+    ({"from": "23.12.2026"}, "from"), ({"from": "2026-02-30"}, "from"), ({"from": 20261223}, "from"), ({"from": "20261223"}, "from"),
     ({"days": 0}, "days"), ({"days": 400}, "days"), ({"kinds": ["holiday"]}, "kinds"), ({"kinds": "birthday"}, "kinds"),
 ])
 def test_bad_birthday_arguments(tools, args, message):
     assert message in tools["contact_birthdays"](**args)["error"]
+
+
+def test_errors_come_back_as_answers(tools, contacts, monkeypatch):
+    assert tools["contact_search"](file="nope")["error"].startswith("no ")
+    monkeypatch.setattr(contacts, "search", lambda *args: 1 / 0)
+    assert tools["contact_search"]()["error"] == "contact_search failed: division by zero"
+
+
+def test_empty_and_unknown_arguments_count_as_not_given(tools):
+    plain = tools["contact_birthdays"](**{"from": "2026-12-23"}, days=366)
+    assert plain["total"] > 0
+    assert tools["contact_birthdays"](**{"from": " 2026-12-23 "}, days=366.0, kinds=[], file="", limit=None, unknown=1) == plain
 
 
 # --- Files, safety and limits ------------------------------------------------------------------------------
